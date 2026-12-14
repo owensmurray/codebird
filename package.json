@@ -1,0 +1,174 @@
+{
+  "name": "codebird",
+  "displayName": "Codebird: Literate Haskell Viewer",
+    "description": "Render literate Haskell files as Markdown, with highlighted Haskell and Mermaid diagrams, and export the result as HTML.",
+  "version": "0.5.0",
+  "publisher": "rowens",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Visualization"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "codebird.renderedView",
+        "displayName": "Literate Haskell (Rendered)",
+        "selector": [
+          {
+            "filenamePattern": "*.lhs"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "configuration": {
+      "title": "Codebird",
+      "properties": {
+        "codebird.imports": {
+          "type": "string",
+          "enum": [
+            "collapsed",
+            "expanded",
+            "hidden"
+          ],
+          "enumDescriptions": [
+            "Fold the imports into a one-line summary that expands on click. The module header stays visible.",
+            "Show the imports in full.",
+            "Leave the imports out of the rendered view. The module header stays visible."
+          ],
+          "default": "collapsed",
+          "markdownDescription": "How the rendered view shows the imports at the start of a code block. The module header stays visible. An HTML comment `<!-- codebird: collapse -->` or `<!-- codebird: expand -->` in the prose before a block overrides this for that whole block."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "codebird.showRendered",
+        "title": "Show Rendered View",
+        "category": "Codebird",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "codebird.showSource",
+        "title": "Show Source",
+        "category": "Codebird",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "codebird.openPreviewToSide",
+        "title": "Open Preview to the Side",
+        "category": "Codebird",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "codebird.exportHtml",
+        "title": "Export HTML…",
+        "category": "Codebird",
+        "icon": "$(export)"
+      },
+      {
+        "command": "codebird.forceRefresh",
+        "title": "Force Refresh",
+        "category": "Codebird",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "codebird.showRendered",
+          "when": "resourceExtname == .lhs && activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation"
+        },
+        {
+          "command": "codebird.openPreviewToSide",
+          "when": "resourceExtname == .lhs && activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation"
+        },
+        {
+          "command": "codebird.showSource",
+          "when": "activeCustomEditorId == codebird.renderedView || activeWebviewPanelId == codebird.preview",
+          "group": "navigation"
+        },
+        {
+          "command": "codebird.exportHtml",
+          "when": "resourceExtname == .lhs && activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation"
+        },
+        {
+          "command": "codebird.exportHtml",
+          "when": "activeCustomEditorId == codebird.renderedView",
+          "group": "navigation"
+        },
+        {
+          "command": "codebird.exportHtml",
+          "when": "activeWebviewPanelId == codebird.preview",
+          "group": "navigation"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "codebird.showRendered",
+          "when": "resourceExtname == .lhs",
+          "group": "navigation"
+        },
+        {
+          "command": "codebird.forceRefresh",
+          "when": "(resourceScheme == webview-panel && resourcePath =~ /\\/webview-codebird\\.preview-/) || (activeCustomEditorId == codebird.renderedView && resourceExtname == .lhs)",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "codebird.showRendered",
+          "when": "resourceExtname == .lhs"
+        },
+        {
+          "command": "codebird.showSource",
+          "when": "activeCustomEditorId == codebird.renderedView || activeWebviewPanelId == codebird.preview"
+        },
+        {
+          "command": "codebird.openPreviewToSide",
+          "when": "resourceExtname == .lhs"
+        },
+        {
+          "command": "codebird.exportHtml",
+          "when": "resourceExtname == .lhs || activeCustomEditorId == codebird.renderedView || activeWebviewPanelId == codebird.preview"
+        },
+        {
+          "command": "codebird.forceRefresh",
+          "when": "(resourceScheme == webview-panel && resourcePath =~ /\\/webview-codebird\\.preview-/) || activeCustomEditorId == codebird.renderedView"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node esbuild.mjs --tests && node --test out/test/*.test.js",
+    "package": "npm run build && vsce package --no-dependencies",
+    "vscode:prepublish": "npm run build"
+  },
+  "dependencies": {
+    "markdown-it": "^14.1.0",
+    "mermaid": "^12.4.1",
+    "shiki": "^3.23.0"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^18.19.0",
+    "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "^3.9.2",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.6.0"
+  }
+}

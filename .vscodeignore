@@ -1,0 +1,8 @@
+**
+!dist/extension.js
+!dist/webview.js
+!dist/exportDiagrams.js
+!dist/mermaid.js
+!package.json
+!README.md
+!LICENSE
