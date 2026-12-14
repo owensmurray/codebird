@@ -1,0 +1,298 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { convertLiterateHaskell } from "../lhs";
+import { getRenderer } from "../render";
+
+test("bird-style code becomes a fenced haskell block", () => {
+  const source = ["# Title", "", "> main :: IO ()", ">", "> main = pure ()", "", "Done."];
+  const { markdown, sourceLines } = convertLiterateHaskell(source.join("\n"));
+  assert.deepEqual(markdown.split("\n"), [
+    "# Title",
+    "",
+    "```haskell",
+    "main :: IO ()",
+    "",
+    "main = pure ()",
+    "```",
+    "",
+    "Done.",
+  ]);
+  assert.deepEqual(sourceLines, [0, 1, 2, 2, 3, 4, 4, 5, 6]);
+});
+
+test("LaTeX-style code and spec blocks become fenced haskell blocks", () => {
+  const source = ["Intro", "\\begin{code}", "x = 1", "\\end{code}", "\\begin{spec}", "y = 2", "\\end{spec}"];
+  const { markdown, sourceLines } = convertLiterateHaskell(source.join("\n"));
+  assert.deepEqual(markdown.split("\n"), [
+    "Intro",
+    "```haskell",
+    "x = 1",
+    "```",
+    "```haskell",
+    "y = 2",
+    "```",
+  ]);
+  assert.deepEqual(sourceLines, [0, 1, 2, 3, 4, 5, 6]);
+});
+
+test("existing fenced blocks are untouched, including '>' lines inside them", () => {
+  const source = "```haskell\n>>= x\n```\n> y = 1";
+  const { markdown } = convertLiterateHaskell(source);
+  assert.equal(markdown, "```haskell\n>>= x\n```\n```haskell\ny = 1\n```");
+});
+
+test("a mermaid fence keeps its arrows and is tagged as a diagram", async () => {
+  const source = [
+    "## Flow",
+    "",
+    "```mermaid",
+    "flowchart TB",
+    '  site["Embedding website"]',
+    '  page["Agent page, in an iframe"]',
+    '  server["Agent server, this package"]',
+    '  host["Haskell host"]',
+    '  site -->|"loads"| page',
+    '  site <-->|"postMessage"| page',
+    '  page <-->|"session WebSocket"| server',
+    '  host -->|"mounts"| server',
+    '  host -->|"storage and server-side tools"| server',
+    "```",
+  ].join("\n");
+  const { markdown } = convertLiterateHaskell(source);
+  assert.ok(markdown.includes('site -->|"loads"| page'));
+  assert.ok(markdown.includes('site <-->|"postMessage"| page'));
+
+  const renderer = await getRenderer();
+  const html = renderer.render(source, {
+    resolveResource: (path) => path,
+    imports: "collapsed",
+  });
+  assert.match(html, /<div class="mermaid-diagram" data-line="2">/);
+  assert.match(html, /<pre class="mermaid-source" hidden>flowchart TB\n/);
+  assert.match(html, /site --&gt;\|&quot;loads&quot;\| page/);
+  assert.match(html, /site &lt;--&gt;\|&quot;postMessage&quot;\| page/);
+  assert.match(html, /session WebSocket/);
+  assert.match(html, /<div class="mermaid-canvas"><\/div>/);
+  assert.doesNotMatch(html, /class="shiki/);
+});
+
+test("a sequence diagram fence stays a diagram, including branches", async () => {
+  const source = [
+    "```mermaid",
+    "sequenceDiagram",
+    "  Site->>Page: postMessage, tools this site supports",
+    "  alt Tool returns a value",
+    "    Note over Server,Agent: Agent waits for the result",
+    "  else Tool has no output",
+    "    Site->>Site: Run the tool",
+    "  end",
+    "```",
+  ].join("\n");
+  const { markdown } = convertLiterateHaskell(source);
+  assert.equal(markdown, source);
+
+  const renderer = await getRenderer();
+  const html = renderer.render(source, {
+    resolveResource: (path) => path,
+    imports: "collapsed",
+  });
+  assert.match(html, /<div class="mermaid-diagram" data-line="0">/);
+  assert.match(html, /Site-&gt;&gt;Page: postMessage, tools this site supports/);
+  assert.match(html, /Note over Server,Agent: Agent waits for the result/);
+  assert.match(html, /Site-&gt;&gt;Site: Run the tool/);
+  assert.doesNotMatch(html, /class="shiki/);
+});
+
+test("the fence is longer than any backtick run in the code", () => {
+  const { markdown } = convertLiterateHaskell("> s = \"```\"");
+  assert.equal(markdown, "````haskell\ns = \"```\"\n````");
+});
+
+test("each code line records the source line under that row", async () => {
+  const renderer = await getRenderer();
+  const bird = await renderer.render(
+    ["# Title", "", "> main :: IO ()", ">", "> main = pure ()"].join("\n"),
+    { resolveResource: (path) => path, imports: "expanded" },
+  );
+  assert.match(bird, /data-source-line="2"/);
+  assert.match(bird, /data-source-line="3"/);
+  assert.match(bird, /data-source-line="4"/);
+
+  const latex = await renderer.render("\\begin{code}\nx = 1\ny = 2\n\\end{code}\n", {
+    resolveResource: (path) => path,
+    imports: "expanded",
+  });
+  assert.match(latex, /data-source-line="1"/);
+  assert.match(latex, /data-source-line="2"/);
+  assert.doesNotMatch(latex, /data-source-line="0"/);
+
+  const fence = await renderer.render("```haskell\nfirst\nsecond\n```\n", {
+    resolveResource: (path) => path,
+    imports: "expanded",
+  });
+  assert.match(fence, /data-source-line="1"/);
+  assert.match(fence, /data-source-line="2"/);
+  assert.doesNotMatch(fence, /data-source-line="0"/);
+
+  const plain = await renderer.render("```python\nprint(1)\nprint(2)\n```\n", {
+    resolveResource: (path) => path,
+    imports: "expanded",
+  });
+  assert.match(plain, /class="language-python"/);
+  assert.match(plain, /data-source-line="1"[^>]*>print\(1\)/);
+  assert.match(plain, /data-source-line="2"[^>]*>print\(2\)/);
+});
+
+test("rendering highlights Haskell and tags blocks with source lines", async () => {
+  const renderer = await getRenderer();
+  const html = renderer.render("# Hi\n\n> main :: IO ()\n\n![pic](img.png)", {
+    resolveResource: (path) => `resolved:${path}`,
+    imports: "collapsed",
+  });
+  assert.match(html, /^<nav class="toc" aria-label="Table of contents">/);
+  assert.match(html, /<a href="#hi">Hi<\/a>/);
+  assert.match(
+    html,
+    /<\/nav>\n<div class="section-controls"><button type="button" class="section-control" data-action="expand">Expand all<\/button><button type="button" class="section-control" data-action="collapse">Collapse all<\/button><\/div>/,
+  );
+  assert.match(
+    html,
+    /<h1 data-line="0" id="hi"><button type="button" class="section-toggle" aria-expanded="true" aria-label="Collapse section" title="Collapse section"><\/button>Hi<\/h1>/,
+  );
+  assert.match(html, /<div class="md-section" data-section="hi">/);
+  assert.match(
+    html,
+    /<details class="collapsed-code" open data-line="2"><summary>1 line of code<\/summary><div class="code-block"><pre class="shiki/,
+  );
+  assert.match(html, /--shiki-dark:/);
+  assert.match(html, /src="resolved:img.png"/);
+});
+
+test("the table of contents lists headings six levels deep and links to them", async () => {
+  const renderer = await getRenderer();
+  const html = renderer.render(
+    [
+      "# One",
+      "## Two",
+      "### Three",
+      "#### Four",
+      "##### Five",
+      "###### Six",
+      "###### Six",
+      "## The `main` function & more",
+      "```haskell",
+      "# not a heading",
+      "```",
+    ].join("\n\n"),
+    { resolveResource: (path) => path, imports: "collapsed" },
+  );
+  const toc = html.slice(0, html.indexOf("</nav>"));
+  assert.match(toc, /<a href="#one">One<\/a>/);
+  assert.match(toc, /<a href="#two">Two<\/a>/);
+  assert.match(toc, /<a href="#three">Three<\/a>/);
+  assert.match(toc, /<a href="#four">Four<\/a>/);
+  assert.match(toc, /<a href="#five">Five<\/a>/);
+  assert.match(toc, /<a href="#six">Six<\/a>/);
+  assert.match(toc, /<a href="#six-1">Six<\/a>/);
+  assert.match(
+    toc,
+    /<a href="#the-main-function-more">The <code>main<\/code> function &amp; more<\/a>/,
+  );
+  assert.equal(toc.match(/<ul>/g)?.length, 6);
+  assert.doesNotMatch(toc, /not a heading/);
+  assert.match(html, /<h6[^>]*id="six"/);
+  assert.match(html, /<h6[^>]*id="six-1"/);
+  assert.match(html, /<h2[^>]*id="the-main-function-more"/);
+});
+
+/** The outer HTML of the section whose heading id is `id`. */
+function sectionOuter(html: string, id: string): string {
+  const open = `<div class="md-section" data-section="${id}">`;
+  const start = html.indexOf(open);
+  assert.notEqual(start, -1, `missing section ${id}`);
+  const tag = /<div\b|<\/div>/g;
+  tag.lastIndex = start;
+  let depth = 0;
+  let match: RegExpExecArray | null;
+  while ((match = tag.exec(html)) !== null) {
+    depth += match[0] === "</div>" ? -1 : 1;
+    if (depth === 0) {
+      return html.slice(start, tag.lastIndex);
+    }
+  }
+  assert.fail(`unclosed section ${id}`);
+}
+
+test("top-level headings wrap their sections and start expanded", async () => {
+  const renderer = await getRenderer();
+  const html = renderer.render(
+    [
+      "Before",
+      "# One",
+      "intro",
+      "## Two",
+      "nested",
+      "still two",
+      "## Three",
+      "after two",
+      "# Four",
+      "end",
+      "- # Also not a section",
+    ].join("\n\n"),
+    { resolveResource: (path) => path, imports: "collapsed" },
+  );
+
+  const before = html.search(/<p[^>]*>Before<\/p>/);
+  assert.ok(before !== -1 && before < html.indexOf('data-section="one"'));
+  assert.doesNotMatch(html, /class="md-section collapsed"/);
+  assert.doesNotMatch(html, /data-section="also-not-a-section"/);
+
+  const one = sectionOuter(html, "one");
+  assert.match(one, /<p[^>]*>intro<\/p>/);
+  assert.match(one, /data-section="two"/);
+  assert.match(one, /data-section="three"/);
+  assert.doesNotMatch(one, /data-section="four"/);
+  assert.doesNotMatch(one, /<p[^>]*>end<\/p>/);
+
+  const two = sectionOuter(one, "two");
+  assert.match(two, /<p[^>]*>nested<\/p>/);
+  assert.match(two, /<p[^>]*>still two<\/p>/);
+  assert.doesNotMatch(two, /data-section="three"/);
+  assert.doesNotMatch(two, /<p[^>]*>after two<\/p>/);
+
+  const three = sectionOuter(one, "three");
+  assert.match(three, /<p[^>]*>after two<\/p>/);
+  const four = sectionOuter(html, "four");
+  assert.match(four, /<p[^>]*>end<\/p>/);
+  assert.match(four, /aria-expanded="true"/);
+});
+
+test("a document with no headings has no table of contents", async () => {
+  const renderer = await getRenderer();
+  const html = renderer.render("Just prose.\n\n> x = 1\n", {
+    resolveResource: (path) => path,
+    imports: "expanded",
+  });
+  assert.doesNotMatch(html, /<nav class="toc"/);
+  assert.doesNotMatch(html, /section-controls/);
+});
+
+test("rendering the same source again re-resolves images", async () => {
+  const renderer = await getRenderer();
+  const text = "# Hi\n\n> main :: IO ()\n\n![pic](img.png)";
+  const first = renderer.render(text, {
+    resolveResource: (path) => `first:${path}`,
+    imports: "collapsed",
+  });
+  const second = renderer.render(text, {
+    resolveResource: (path) => `second:${path}&q=1`,
+    imports: "collapsed",
+  });
+  assert.match(first, /src="first:img.png"/);
+  assert.match(second, /src="second:img.png&amp;q=1"/);
+  assert.match(second, /<pre class="shiki/);
+  assert.equal(
+    second.replace('src="second:img.png&amp;q=1"', 'src="first:img.png"'),
+    first,
+  );
+});
