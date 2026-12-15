@@ -1,8 +1,8 @@
 {
   "name": "codebird",
   "displayName": "Codebird: Literate Haskell Viewer",
-    "description": "Render literate Haskell files as Markdown, with highlighted Haskell and Mermaid diagrams, and export the result as HTML.",
-  "version": "0.5.0",
+  "description": "Render literate Haskell files as Markdown, with highlighted Haskell and Mermaid diagrams, and export the result as HTML.",
+  "version": "0.6.0",
   "publisher": "rowens",
   "license": "MIT",
   "engines": {
