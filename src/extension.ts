@@ -2,7 +2,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { exportDocument } from "./export";
 import { registerHeadingSymbols } from "./headingSymbols";
-import { previewViewType } from "./refreshTarget";
+import { isPreviewViewType, previewViewType } from "./refreshTarget";
 import { ScrollLock, scrollEchoQuietMs } from "./scrollSync";
 import { registerSymbolOccurrences } from "./symbolOccurrences";
 import { forceRefresh, RenderedView } from "./view";
@@ -284,7 +284,7 @@ function isRenderedTab(input: unknown): boolean {
 function isPreviewTab(input: unknown): boolean {
   return (
     input instanceof vscode.TabInputWebview &&
-    input.viewType === previewViewType
+    isPreviewViewType(input.viewType)
   );
 }
 
@@ -324,14 +324,27 @@ let previewManager: PreviewManager | undefined;
 class PreviewManager implements vscode.Disposable {
   private readonly previews = new Map<
     string,
-    { readonly panel: vscode.WebviewPanel; readonly view: RenderedView }
+    {
+      readonly uri: vscode.Uri;
+      readonly panel: vscode.WebviewPanel;
+      readonly view: RenderedView;
+    }
   >();
   private readonly scrollLocks = new Map<string, ScrollLock>();
   private readonly disposables: vscode.Disposable[] = [];
   private focusedPreview: vscode.Uri | undefined;
 
-  /** The document whose side preview is the active tab, if any. */
+  /**
+   * The literate file of the preview the user is looking at.
+   * A title-bar click blurs the webview before the command runs, so a
+   * panel that is no longer active still counts when it was last focused.
+   */
   activePreviewUri(): vscode.Uri | undefined {
+    for (const preview of this.previews.values()) {
+      if (preview.panel.active) {
+        return preview.uri;
+      }
+    }
     return this.focusedPreview;
   }
 
@@ -376,6 +389,7 @@ class PreviewManager implements vscode.Disposable {
         placement.moveExistingTo ?? existing.panel.viewColumn,
         placement.preserveFocus,
       );
+      this.rememberPreview(uri, existing.panel, placement.preserveFocus);
       return;
     }
 
@@ -397,12 +411,13 @@ class PreviewManager implements vscode.Disposable {
       "preview",
       (line) => this.scrollSource(document, line),
     );
-    this.previews.set(key, { panel, view });
+    this.previews.set(key, { uri, panel, view });
     panel.onDidChangeViewState(() => {
       if (panel.active) {
         this.focusedPreview = uri;
       }
     });
+    this.rememberPreview(uri, panel, placement.preserveFocus);
     panel.onDidDispose(() => {
       view.dispose();
       this.scrollLocks.get(key)?.dispose();
@@ -412,6 +427,21 @@ class PreviewManager implements vscode.Disposable {
         this.focusedPreview = undefined;
       }
     });
+  }
+
+  /**
+   * Remember `uri` when this open asks for focus, or when the panel
+   * already has it. The view-state event can fire before the listener
+   * exists, and a later title-bar click clears `panel.active`.
+   */
+  private rememberPreview(
+    uri: vscode.Uri,
+    panel: vscode.WebviewPanel,
+    preserveFocus: boolean,
+  ): void {
+    if (!preserveFocus || panel.active) {
+      this.focusedPreview = uri;
+    }
   }
 
   /**

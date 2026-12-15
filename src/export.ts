@@ -7,11 +7,15 @@ import {
   toDataUrl,
   type RenderedDiagram,
 } from "./exportHtml";
+import {
+  exportDocumentSource,
+  type ExportTabRef,
+} from "./exportTarget";
 import { serveHtml, withWebviewPolicy } from "./exportOpen";
+import { isPreviewViewType } from "./refreshTarget";
 import { getRenderer, type ImportsMode } from "./render";
 
 const renderedViewType = "codebird.renderedView";
-const previewViewType = "codebird.preview";
 
 const exportFont =
   '"Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif';
@@ -331,28 +335,55 @@ function documentUri(
   uri: vscode.Uri | undefined,
   previews: { activePreviewUri(): vscode.Uri | undefined },
 ): vscode.Uri | undefined {
-  if (uri instanceof vscode.Uri && isLhs(uri)) {
-    return uri;
-  }
+  const commandUri = uri instanceof vscode.Uri ? uri : undefined;
   const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-  if (input instanceof vscode.TabInputWebview && input.viewType === previewViewType) {
+  const activeTextUri = vscode.window.activeTextEditor?.document.uri;
+  const source = exportDocumentSource({
+    commandUri:
+      commandUri === undefined
+        ? undefined
+        : { scheme: commandUri.scheme, path: commandUri.path },
+    activeTab: exportTab(input),
+    activeTextPath: activeTextUri?.path,
+  });
+  if (source === undefined) {
+    return undefined;
+  }
+  if (source.kind === "command") {
+    return commandUri;
+  }
+  if (source.kind === "preview") {
     return previews.activePreviewUri();
   }
-  if (
-    input instanceof vscode.TabInputCustom &&
-    input.viewType === renderedViewType &&
-    isLhs(input.uri)
-  ) {
-    return input.uri;
+  if (source.kind === "textEditor") {
+    return activeTextUri;
   }
-  const active = vscode.window.activeTextEditor?.document.uri;
-  if (active !== undefined && isLhs(active)) {
-    return active;
+  if (input instanceof vscode.TabInputCustom && isLhs(input.uri)) {
+    return input.uri;
   }
   if (input instanceof vscode.TabInputText && isLhs(input.uri)) {
     return input.uri;
   }
   return undefined;
+}
+
+function exportTab(input: unknown): ExportTabRef {
+  if (
+    input instanceof vscode.TabInputWebview &&
+    isPreviewViewType(input.viewType)
+  ) {
+    return { kind: "preview" };
+  }
+  if (
+    input instanceof vscode.TabInputCustom &&
+    input.viewType === renderedViewType
+  ) {
+    return { kind: "rendered", path: input.uri.path };
+  }
+  if (input instanceof vscode.TabInputText) {
+    return { kind: "text", path: input.uri.path };
+  }
+  return { kind: "other" };
 }
 
 function isLhs(uri: vscode.Uri): boolean {
