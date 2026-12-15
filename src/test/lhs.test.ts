@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { convertLiterateHaskell } from "../lhs";
+import { compilerProgram, convertLiterateHaskell } from "../lhs";
 import { getRenderer } from "../render";
 
 test("bird-style code becomes a fenced haskell block", () => {
@@ -149,7 +149,15 @@ test("rendering highlights Haskell and tags blocks with source lines", async () 
     resolveResource: (path) => `resolved:${path}`,
     imports: "collapsed",
   });
-  assert.match(html, /^<nav class="toc" aria-label="Table of contents">/);
+  assert.match(html, /^<div class="view-switch" role="tablist" aria-label="View">/);
+  assert.match(
+    html,
+    /<div class="view-panel" data-view-panel="document" role="tabpanel">\n<nav class="toc" aria-label="Table of contents">/,
+  );
+  assert.match(html, /data-view-panel="code" role="tabpanel" hidden>/);
+  assert.match(viewPanel(html, "code"), /main/);
+  assert.match(viewPanel(html, "code"), /IO/);
+  assert.doesNotMatch(viewPanel(html, "code"), /<h1/);
   assert.match(html, /<a href="#hi">Hi<\/a>/);
   assert.match(
     html,
@@ -308,6 +316,132 @@ test("scope lines name each heading and follow its nesting", async () => {
   const four = sectionOuter(html, "four");
   assert.match(four, /style="--depth: 0"/);
   assert.doesNotMatch(four, /href="#three"|href="#one"/);
+});
+
+/** The inner HTML of the Document or Code panel. */
+function viewPanel(html: string, name: "document" | "code"): string {
+  const marker = `<div class="view-panel" data-view-panel="${name}"`;
+  const start = html.indexOf(marker);
+  assert.notEqual(start, -1, name);
+  const from = html.indexOf(">", start);
+  const next = html.indexOf('<div class="view-panel"', from);
+  return html.slice(from + 1, next === -1 ? html.length : next);
+}
+
+test("the compiler program keeps bird and code blocks", () => {
+  const source = [
+    "# Title",
+    "",
+    "> main = do",
+    ">   pure ()",
+    ">",
+    "> done = True",
+    "",
+    "A note.",
+    "",
+    "\\begin{code}",
+    "  answer :: Int",
+    "answer = 42",
+    "\\end{code}",
+    "",
+    "\\begin{spec}",
+    "specOnly = 0",
+    "\\end{spec}",
+    "",
+    "```haskell",
+    "fenceOnly = 1",
+    "```",
+    "",
+    "```mermaid",
+    "A --> B",
+    "```",
+  ].join("\n");
+  assert.deepEqual(
+    compilerProgram(source).map((line) => line.text),
+    ["main = do", "  pure ()", "", "done = True", "", "  answer :: Int", "answer = 42"],
+  );
+});
+
+test("prose between blocks becomes one blank line, and source lines stay", () => {
+  const lines = compilerProgram("# T\n\n> a = 1\n\nNote.\n\n> b = 2\n");
+  assert.deepEqual(
+    lines.map((line) => [line.text, line.sourceLine]),
+    [
+      ["a = 1", 2],
+      ["", undefined],
+      ["b = 2", 6],
+    ],
+  );
+});
+
+test("a fence-only file uses its Haskell fences and skips spec", () => {
+  const source = [
+    "Intro",
+    "",
+    "\\begin{spec}",
+    "specOnly = 0",
+    "\\end{spec}",
+    "",
+    "```haskell",
+    "main = pure ()",
+    "",
+    "answer = 1",
+    "```",
+    "",
+    "```hs",
+    "later = 2",
+    "```",
+  ].join("\n");
+  assert.deepEqual(
+    compilerProgram(source).map((line) => line.text),
+    ["main = pure ()", "", "answer = 1", "", "later = 2"],
+  );
+});
+
+test("a preprocessor directive stays and a heading does not", () => {
+  const source = ["# Title", "", "#if defined(FOO)", "> value = 1", "#endif"].join("\n");
+  assert.deepEqual(
+    compilerProgram(source).map((line) => line.text),
+    ["#if defined(FOO)", "value = 1", "#endif"],
+  );
+});
+
+test("the code view highlights the program and hides commentary", async () => {
+  const renderer = await getRenderer();
+  const html = renderer.render(
+    [
+      "# Hi",
+      "",
+      "> main = pure ()",
+      "",
+      "A note.",
+      "",
+      "\\begin{spec}",
+      "specOnly = 0",
+      "\\end{spec}",
+    ].join("\n"),
+    { resolveResource: (path) => path, imports: "collapsed" },
+  );
+  const code = viewPanel(html, "code");
+  assert.match(code, /<div class="code-block compiler-code"><pre class="shiki/);
+  assert.match(code, /data-source-line="2"/);
+  assert.match(code, /main/);
+  assert.match(code, /pure/);
+  assert.doesNotMatch(code, /specOnly/);
+  assert.doesNotMatch(code, /A note/);
+  assert.match(viewPanel(html, "document"), /A note/);
+  assert.match(viewPanel(html, "document"), /specOnly/);
+});
+
+test("a prose-only file offers an empty code view", async () => {
+  const renderer = await getRenderer();
+  const html = renderer.render("Just prose.\n", {
+    resolveResource: (path) => path,
+    imports: "expanded",
+  });
+  assert.match(html, /data-view="code"/);
+  assert.match(viewPanel(html, "code"), /This file has no program code/);
+  assert.doesNotMatch(viewPanel(html, "code"), /class="shiki/);
 });
 
 test("a document with no headings has no table of contents", async () => {

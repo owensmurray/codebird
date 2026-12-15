@@ -129,8 +129,11 @@ test("a standalone page embeds both diagram themes and escapes the title", async
   assert.match(html, /\.scope-stick \{/);
   assert.match(html, /container-type: scroll-state/);
   assert.match(html, /@container scroll-state\(stuck: top\)/);
-  assert.match(html, /top: calc\(var\(--depth\) \* var\(--scope-h\)\)/);
+  assert.match(html, /top: calc\(var\(--view-switch-h\) \+ var\(--depth\) \* var\(--scope-h\)\)/);
   assert.match(html, /<script>[\s\S]*\.section-toggle[\s\S]*<\/script>/);
+  assert.match(html, /<script>[\s\S]*view-switch-button[\s\S]*<\/script>/);
+  assert.match(html, /class="view-switch" role="tablist"/);
+  assert.match(html, /data-view-panel="code" role="tabpanel" hidden>/);
   assert.match(html, /var\(--shiki-light\)/);
   assert.match(html, /var\(--shiki-dark\)/);
   assert.equal(html.match(/class="mermaid-light"/g)?.length, 2);
@@ -153,7 +156,7 @@ test("the rendered view stylesheet pins scope lines the same way", () => {
   assert.match(html, /\.scope-stick \{/);
   assert.match(html, /container-type: scroll-state/);
   assert.match(html, /@container scroll-state\(stuck: top\)/);
-  assert.match(html, /top: calc\(var\(--depth\) \* var\(--scope-h\)\)/);
+  assert.match(html, /top: calc\(var\(--view-switch-h\) \+ var\(--depth\) \* var\(--scope-h\)\)/);
 });
 
 test("a failed diagram keeps its source and error", async () => {

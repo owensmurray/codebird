@@ -34,6 +34,15 @@ open.
   in, in the same way the code view does. A parent heading stays put
   until its section ends, and the next sibling replaces the previous
   one.
+- Document and Code, at the top of the rendered view, switch what is
+  on screen. Document is the prose and the code together. Code drops
+  the commentary and shows the program the compiler keeps, highlighted
+  as one Haskell listing. Bird-style lines and `\begin{code}` blocks
+  are that program: the `>` is removed, and the begin and end markers
+  are not shown. Prose, `\begin{spec}` blocks, and diagrams are left
+  out. A file with no bird-style lines and no `\begin{code}` block
+  uses its Haskell fences instead, which is what `markdown-unlit`
+  compiles.
 
 ## Module headers and imports
 
@@ -88,7 +97,9 @@ scroll, the heading of each section you are inside stays pinned at
 the top, with its parent headings above it. Other code blocks start
 open, and a reader can fold each one. Diagrams are drawn into the
 file, and images are embedded in it. The page follows the system's
-light or dark colors.
+light or dark colors. It has the same Document and Code switch as
+the rendered view. Code there is the whole program, so folded
+imports are shown in full.
 
 ## Agent skill
 
