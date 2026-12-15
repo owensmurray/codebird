@@ -24,8 +24,8 @@ Source and opens the source in another tab, leaving the rendered tab
 open.
 
 - The "Open Preview to the Side" button opens a live preview next to the
-  text editor. Its tab title starts with `(P)`. The preview follows the
-  editor's scroll position.
+  text editor. Its tab title starts with `(P)`. Each pane follows the
+  other's scroll position.
 - "Export HTML…" saves the rendered document as one HTML file.
 - Double-clicking a block in either rendered view opens the source at
   that line. An existing source tab is focused, and the rendered tab
