@@ -1,8 +1,18 @@
 import type { Mermaid, MermaidConfig } from "mermaid";
 import { codeRowAt } from "./codeRow";
+import {
+  markerIndexAtLine,
+  sourceLineAtScroll,
+  type LineMarker,
+} from "./scrollSync";
 
 interface VsCodeApi {
-  postMessage(message: { type: "ready" } | { type: "reveal"; line: number }): void;
+  postMessage(
+    message:
+      | { type: "ready" }
+      | { type: "reveal"; line: number }
+      | { type: "scrolled"; line: number },
+  ): void;
 }
 
 declare function acquireVsCodeApi(): VsCodeApi;
@@ -15,8 +25,69 @@ if (content === null) {
   throw new Error("Missing content element");
 }
 
-const blocks = (): HTMLElement[] =>
-  Array.from(content.querySelectorAll<HTMLElement>("[data-line]"));
+interface PlacedMarker extends LineMarker {
+  readonly element: HTMLElement;
+}
+
+const sourceLineOf = (element: HTMLElement): number | undefined => {
+  const raw = element.dataset.sourceLine ?? element.dataset.line;
+  if (raw === undefined) {
+    return undefined;
+  }
+  const line = Number(raw);
+  if (!Number.isInteger(line) || line < 0) {
+    return undefined;
+  }
+  return line;
+};
+
+/** A folded code block's rows have no position until the block is opened. */
+const inClosedDetails = (element: Element): boolean => {
+  const details = element.closest("details:not([open])");
+  return details !== null && details !== element;
+};
+
+const markerElements = (): HTMLElement[] =>
+  Array.from(
+    content.querySelectorAll<HTMLElement>("[data-line], [data-source-line]"),
+  );
+
+/** Markers on screen, in document order, measured like the preview scrolls. */
+const visibleMarkers = (): PlacedMarker[] => {
+  const markers: PlacedMarker[] = [];
+  for (const element of markerElements()) {
+    if (element.getClientRects().length === 0) {
+      continue;
+    }
+    const line = sourceLineOf(element);
+    if (line === undefined) {
+      continue;
+    }
+    markers.push({ line, top: element.offsetTop, element });
+  }
+  return markers;
+};
+
+/**
+ * The element the preview should put at the top for source `line`.
+ * Rows inside an open code block count, so the preview can follow one
+ * source line instead of stopping at the block.
+ */
+const elementAtLine = (line: number): HTMLElement | undefined => {
+  const markers: { line: number; element: HTMLElement }[] = [];
+  for (const element of markerElements()) {
+    if (inClosedDetails(element)) {
+      continue;
+    }
+    const markerLine = sourceLineOf(element);
+    if (markerLine === undefined) {
+      continue;
+    }
+    markers.push({ line: markerLine, element });
+  }
+  const index = markerIndexAtLine(markers, line);
+  return index === undefined ? undefined : markers[index]?.element;
+};
 
 const eventTarget = (event: Event): Element | null =>
   event.target instanceof Element ? event.target : null;
@@ -229,6 +300,44 @@ new MutationObserver(() => {
   scheduleRender();
 }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
+// A scroll the editor applied must not be reported back as the reader's.
+let applyingEditorScroll = false;
+let editorScrollGeneration = 0;
+// True while the reader is wheeling, dragging the bar, or using scroll keys.
+let readerScrolling = false;
+let postedLine: number | undefined;
+let scrollFrame = 0;
+let readerScrollTimer = 0;
+let draggingScrollbar = false;
+
+const scrollKeys = new Set([
+  " ",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  "ArrowUp",
+  "ArrowDown",
+]);
+
+const markReaderScroll = (): void => {
+  readerScrolling = true;
+  window.clearTimeout(readerScrollTimer);
+  readerScrollTimer = window.setTimeout(() => {
+    readerScrolling = false;
+  }, 200);
+};
+
+/** Overlay scrollbars take no gutter, so the last few pixels count too. */
+const onScrollbar = (event: PointerEvent): boolean => {
+  if (document.documentElement.scrollHeight <= window.innerHeight) {
+    return false;
+  }
+  const gutter = window.innerWidth - document.documentElement.clientWidth;
+  const width = gutter > 0 ? gutter : 16;
+  return event.clientX >= window.innerWidth - width;
+};
+
 window.addEventListener("message", (event: MessageEvent<unknown>) => {
   const message: unknown = event.data;
   if (typeof message !== "object" || message === null || !("type" in message)) {
@@ -273,18 +382,86 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
     }
     scheduleRender();
   } else if (message.type === "scroll" && "line" in message && typeof message.line === "number") {
-    let target: HTMLElement | undefined;
-    for (const element of blocks()) {
-      if (Number(element.dataset.line) > message.line) {
-        break;
+    // The editor caused this scroll. Reporting it back would move the
+    // editor again, and the two panes would chase each other.
+    editorScrollGeneration += 1;
+    const generation = editorScrollGeneration;
+    applyingEditorScroll = true;
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    try {
+      const target = elementAtLine(message.line);
+      if (target !== undefined) {
+        expandTo(target);
       }
-      target = element;
+      window.scrollTo({
+        top: target === undefined ? 0 : target.offsetTop,
+      });
+    } finally {
+      // Keep the hold through the scroll event this turn just caused.
+      // An older hold must not release a newer one.
+      requestAnimationFrame(() => {
+        if (generation !== editorScrollGeneration) {
+          return;
+        }
+        applyingEditorScroll = false;
+        postedLine = sourceLineAtScroll(visibleMarkers(), window.scrollY);
+      });
     }
-    if (target !== undefined) {
-      expandTo(target);
-    }
-    window.scrollTo({ top: target ? target.offsetTop : 0 });
   }
+});
+
+const publishScroll = (): void => {
+  scrollFrame = 0;
+  if (applyingEditorScroll || !readerScrolling) {
+    return;
+  }
+  const line = sourceLineAtScroll(visibleMarkers(), window.scrollY);
+  if (line === undefined || line === postedLine) {
+    return;
+  }
+  postedLine = line;
+  vscode.postMessage({ type: "scrolled", line });
+};
+
+window.addEventListener(
+  "scroll",
+  () => {
+    if (applyingEditorScroll || !readerScrolling) {
+      return;
+    }
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = requestAnimationFrame(publishScroll);
+  },
+  { passive: true },
+);
+
+window.addEventListener("wheel", () => markReaderScroll(), { passive: true });
+window.addEventListener("touchmove", () => markReaderScroll(), {
+  passive: true,
+});
+window.addEventListener("keydown", (event) => {
+  if (scrollKeys.has(event.key)) {
+    markReaderScroll();
+  }
+});
+window.addEventListener("pointerdown", (event) => {
+  if (!onScrollbar(event)) {
+    return;
+  }
+  draggingScrollbar = true;
+  markReaderScroll();
+});
+window.addEventListener("pointermove", () => {
+  if (draggingScrollbar) {
+    markReaderScroll();
+  }
+});
+window.addEventListener("pointerup", () => {
+  draggingScrollbar = false;
+});
+window.addEventListener("pointercancel", () => {
+  draggingScrollbar = false;
 });
 
 const selectingText = (element: Element): boolean => {

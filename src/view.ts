@@ -8,7 +8,10 @@ import {
 import { getRenderer, type ImportsMode } from "./render";
 import { webviewHtml } from "./webviewHtml";
 
-type IncomingMessage = { type: "ready" } | { type: "reveal"; line: number };
+type IncomingMessage =
+  | { type: "ready" }
+  | { type: "reveal"; line: number }
+  | { type: "scrolled"; line: number };
 
 const openViews = new Set<RenderedView>();
 
@@ -34,6 +37,7 @@ export class RenderedView implements vscode.Disposable {
     private readonly onReveal: (line: number) => void,
     extensionUri: vscode.Uri,
     private readonly kind: ViewKind,
+    private readonly onScroll?: (line: number) => void,
   ) {
     const webview = panel.webview;
     this.webview = webview;
@@ -54,6 +58,12 @@ export class RenderedView implements vscode.Disposable {
           void this.update();
         } else if (message.type === "reveal") {
           this.onReveal(message.line);
+        } else if (
+          message.type === "scrolled" &&
+          Number.isInteger(message.line) &&
+          message.line >= 0
+        ) {
+          this.onScroll?.(message.line);
         }
       }),
       panel.onDidChangeViewState(() => {

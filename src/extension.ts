@@ -2,6 +2,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { exportDocument } from "./export";
 import { previewViewType } from "./refreshTarget";
+import { ScrollLock, scrollEchoQuietMs } from "./scrollSync";
 import { registerSymbolOccurrences } from "./symbolOccurrences";
 import { forceRefresh, RenderedView } from "./view";
 import {
@@ -323,6 +324,7 @@ class PreviewManager implements vscode.Disposable {
     string,
     { readonly panel: vscode.WebviewPanel; readonly view: RenderedView }
   >();
+  private readonly scrollLocks = new Map<string, ScrollLock>();
   private readonly disposables: vscode.Disposable[] = [];
   private focusedPreview: vscode.Uri | undefined;
 
@@ -334,12 +336,18 @@ class PreviewManager implements vscode.Disposable {
   constructor(private readonly extensionUri: vscode.Uri) {
     this.disposables.push(
       vscode.window.onDidChangeTextEditorVisibleRanges((event) => {
-        const preview = this.previews.get(
-          event.textEditor.document.uri.toString(),
-        );
+        const key = event.textEditor.document.uri.toString();
+        const preview = this.previews.get(key);
         const range = event.visibleRanges[0];
-        if (preview !== undefined && range !== undefined) {
-          preview.view.scrollToLine(range.start.line);
+        if (preview === undefined || range === undefined) {
+          return;
+        }
+        const line = this.scrollLockFor(key).noteEditorScroll(
+          editorScrollId(event.textEditor),
+          range.start.line,
+        );
+        if (line !== undefined) {
+          preview.view.scrollToLine(line);
         }
       }),
     );
@@ -385,6 +393,7 @@ class PreviewManager implements vscode.Disposable {
       (line) => void revealInSource(document, line),
       this.extensionUri,
       "preview",
+      (line) => this.scrollSource(document, line),
     );
     this.previews.set(key, { panel, view });
     panel.onDidChangeViewState(() => {
@@ -394,6 +403,8 @@ class PreviewManager implements vscode.Disposable {
     });
     panel.onDidDispose(() => {
       view.dispose();
+      this.scrollLocks.get(key)?.dispose();
+      this.scrollLocks.delete(key);
       this.previews.delete(key);
       if (this.focusedPreview?.toString() === key) {
         this.focusedPreview = undefined;
@@ -401,14 +412,68 @@ class PreviewManager implements vscode.Disposable {
     });
   }
 
+  /**
+   * Put `line` at the top of each visible source editor.
+   * A hidden editor is left alone so focusing the preview does not
+   * open the source. The scroll lock drops the visible-range report
+   * this reveal produces, which would otherwise scroll the preview.
+   */
+  private scrollSource(document: vscode.TextDocument, line: number): void {
+    const key = document.uri.toString();
+    const editors = vscode.window.visibleTextEditors.filter(
+      (editor) => editor.document.uri.toString() === key,
+    );
+    if (editors.length === 0) {
+      return;
+    }
+    const last = Math.max(0, document.lineCount - 1);
+    const clamped = Math.min(line, last);
+    const position = new vscode.Position(clamped, 0);
+    const destination = new vscode.Range(position, position);
+    const moved = editors.some(
+      (editor) => editor.visibleRanges[0]?.start.line !== clamped,
+    );
+    if (!moved) {
+      return;
+    }
+    this.scrollLockFor(key).notePreviewScroll(clamped);
+    for (const editor of editors) {
+      if (editor.visibleRanges[0]?.start.line === clamped) {
+        continue;
+      }
+      editor.revealRange(destination, vscode.TextEditorRevealType.AtTop);
+    }
+  }
+
+  private scrollLockFor(key: string): ScrollLock {
+    const existing = this.scrollLocks.get(key);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const lock = new ScrollLock(scrollEchoQuietMs, (line) => {
+      this.previews.get(key)?.view.scrollToLine(line);
+    });
+    this.scrollLocks.set(key, lock);
+    return lock;
+  }
+
   dispose(): void {
     for (const { panel } of [...this.previews.values()]) {
       panel.dispose();
     }
+    for (const lock of this.scrollLocks.values()) {
+      lock.dispose();
+    }
+    this.scrollLocks.clear();
     for (const disposable of this.disposables) {
       disposable.dispose();
     }
   }
+}
+
+/** Distinguishes split editors of one document inside that document's lock. */
+function editorScrollId(editor: vscode.TextEditor): string {
+  return String(editor.viewColumn ?? -1);
 }
 
 /** Tab label for a rendered view, distinct from the source tab. */
