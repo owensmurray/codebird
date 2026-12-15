@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { exportDocument } from "./export";
+import { registerHeadingSymbols } from "./headingSymbols";
 import { previewViewType } from "./refreshTarget";
 import { ScrollLock, scrollEchoQuietMs } from "./scrollSync";
 import { registerSymbolOccurrences } from "./symbolOccurrences";
@@ -50,6 +51,7 @@ export function activate(context: vscode.ExtensionContext): void {
       forceRefresh(uriFrom(args));
     }),
     registerSymbolOccurrences(),
+    registerHeadingSymbols(),
   );
 }
 
