@@ -230,6 +230,7 @@ const exportStyles = `
 }
 body {
   --scope-h: 1.75rem;
+  --view-switch-h: 2.75rem;
   font-family: "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
   font-size: 16px;
   line-height: 1.6;
@@ -240,6 +241,41 @@ body {
   margin: 0 auto;
   overflow-wrap: break-word;
 }
+.view-switch {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: var(--view-switch-h);
+  gap: 2px;
+  margin: 0 -26px 16px -32px;
+  padding: 8px 32px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.view-switch-button {
+  border: 0;
+  border-radius: 4px;
+  margin: 0;
+  padding: 2px 10px;
+  background: transparent;
+  font: inherit;
+  color: var(--fg);
+  cursor: pointer;
+}
+.view-switch-button[aria-selected="true"] {
+  background: var(--code-bg);
+  font-weight: 600;
+}
+.view-switch-button:focus-visible {
+  outline: 1px solid var(--link);
+  outline-offset: 1px;
+}
+.view-panel[hidden] { display: none; }
+.code-empty { color: var(--muted); }
+.compiler-code pre { margin: 0; }
 h1, h2, h3, h4, h5, h6 {
   position: relative;
   font-weight: 600;
@@ -249,7 +285,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 .md-section > :is(h1, h2, h3, h4, h5, h6) {
   cursor: pointer;
-  scroll-margin-top: calc(var(--depth) * var(--scope-h) + 0.6em);
+  scroll-margin-top: calc(var(--view-switch-h) + var(--depth) * var(--scope-h) + 0.6em);
 }
 /* The scope line is pinned while its section contains the viewport.
    The negative margin keeps it from opening a gap. It stays hidden
@@ -257,7 +293,7 @@ h1, h2, h3, h4, h5, h6 {
    rules are in the rendered view. */
 .scope-stick {
   position: sticky;
-  top: calc(var(--depth) * var(--scope-h));
+  top: calc(var(--view-switch-h) + var(--depth) * var(--scope-h));
   z-index: calc(30 - var(--depth));
   height: var(--scope-h);
   margin-bottom: calc(var(--scope-h) * -1);
@@ -298,7 +334,7 @@ a.scope-line:focus-visible {
   .scope-stick { display: none; }
   .md-section > :is(h1, h2, h3, h4, h5, h6) {
     position: sticky;
-    top: calc(var(--depth) * 2.75rem);
+    top: calc(var(--view-switch-h) + var(--depth) * 2.75rem);
     z-index: calc(30 - var(--depth));
     background: var(--bg);
   }
@@ -480,6 +516,22 @@ const sectionScript = `
     return;
   }
 
+  var applyView = function (view) {
+    var buttons = content.querySelectorAll(".view-switch-button");
+    var panels = content.querySelectorAll(".view-panel");
+    var index;
+    for (index = 0; index < buttons.length; index += 1) {
+      var selected = buttons[index].dataset.view === view;
+      buttons[index].setAttribute(
+        "aria-selected",
+        selected ? "true" : "false"
+      );
+    }
+    for (index = 0; index < panels.length; index += 1) {
+      panels[index].hidden = panels[index].dataset.viewPanel !== view;
+    }
+  };
+
   var toggleButton = function (section) {
     return section.querySelector(
       ":scope > :is(h1, h2, h3, h4, h5, h6) > .section-toggle"
@@ -542,6 +594,12 @@ const sectionScript = `
   document.addEventListener("click", function (event) {
     var target = event.target instanceof Element ? event.target : null;
     if (target === null) {
+      return;
+    }
+    var viewButton = target.closest(".view-switch-button");
+    if (viewButton !== null && content.contains(viewButton)) {
+      applyView(viewButton.dataset.view === "code" ? "code" : "document");
+      event.preventDefault();
       return;
     }
     var heading = target.closest("h1, h2, h3, h4, h5, h6");

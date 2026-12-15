@@ -85,6 +85,16 @@ const source = [
   "> main = pure ()",
 ].join("\n");
 
+/** The inner HTML of the Document or Code panel. */
+function viewPanel(html: string, name: "document" | "code"): string {
+  const marker = `<div class="view-panel" data-view-panel="${name}"`;
+  const start = html.indexOf(marker);
+  assert.notEqual(start, -1, name);
+  const from = html.indexOf(">", start);
+  const next = html.indexOf('<div class="view-panel"', from);
+  return html.slice(from + 1, next === -1 ? html.length : next);
+}
+
 async function render(text: string, imports: ImportsMode): Promise<string> {
   const renderer = await getRenderer();
   return renderer.render(text, { imports, resolveResource: (path) => path });
@@ -105,7 +115,7 @@ test("collapsed mode keeps the module header and folds the imports", async () =>
   assert.match(html, /data-source-line="1"/);
   assert.match(html, /data-source-line="3"/);
   assert.match(html, /data-source-line="4"/);
-  assert.doesNotMatch(html, /data-source-line="2"/);
+  assert.doesNotMatch(viewPanel(html, "document"), /data-source-line="2"/);
 });
 
 test("a module block stays open and a separate import block folds", async () => {
@@ -127,7 +137,8 @@ test("a module block stays open and a separate import block folds", async () => 
 test("hidden mode drops the imports and expanded mode shows one block", async () => {
   const hidden = await render(source, "hidden");
   assert.match(hidden, /data-line="0">[\s\S]*?>module</);
-  assert.doesNotMatch(hidden, /sortOn/);
+  assert.doesNotMatch(viewPanel(hidden, "document"), /sortOn/);
+  assert.match(viewPanel(hidden, "code"), /sortOn/);
   assert.doesNotMatch(hidden, /<details class="collapsed-code" data-line/);
   assert.match(hidden, /<details class="collapsed-code" open data-line="3">/);
 

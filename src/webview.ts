@@ -47,6 +47,22 @@ const inClosedDetails = (element: Element): boolean => {
   return details !== null && details !== element;
 };
 
+const insideHidden = (element: Element): boolean =>
+  element.closest("[hidden]") !== null;
+
+/** The sticky Document/Code bar covers this many pixels at the top. */
+const viewSwitchOffset = (): number => {
+  const bar = content.querySelector(".view-switch");
+  return bar instanceof HTMLElement ? bar.offsetHeight : 0;
+};
+
+const scrollTopFor = (element: HTMLElement | undefined): number => {
+  if (element === undefined) {
+    return 0;
+  }
+  return Math.max(0, element.offsetTop - viewSwitchOffset());
+};
+
 const markerElements = (): HTMLElement[] =>
   Array.from(
     content.querySelectorAll<HTMLElement>("[data-line], [data-source-line]"),
@@ -56,7 +72,7 @@ const markerElements = (): HTMLElement[] =>
 const visibleMarkers = (): PlacedMarker[] => {
   const markers: PlacedMarker[] = [];
   for (const element of markerElements()) {
-    if (element.getClientRects().length === 0) {
+    if (insideHidden(element) || element.getClientRects().length === 0) {
       continue;
     }
     const line = sourceLineOf(element);
@@ -76,7 +92,7 @@ const visibleMarkers = (): PlacedMarker[] => {
 const elementAtLine = (line: number): HTMLElement | undefined => {
   const markers: { line: number; element: HTMLElement }[] = [];
   for (const element of markerElements()) {
-    if (inClosedDetails(element)) {
+    if (insideHidden(element) || inClosedDetails(element)) {
       continue;
     }
     const markerLine = sourceLineOf(element);
@@ -222,6 +238,7 @@ const renderVisible = async (): Promise<void> => {
     (diagram) =>
       diagram.dataset.error !== "true" &&
       diagram.dataset.renderedTheme !== theme &&
+      !insideHidden(diagram) &&
       diagram.closest(".md-section.collapsed") === null,
   );
   if (pending.length === 0) {
@@ -299,6 +316,20 @@ new MutationObserver(() => {
   }
   scheduleRender();
 }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+
+let activeView: "document" | "code" = "document";
+
+/** Show one panel. The choice survives a re-render of the document. */
+const applyView = (view: "document" | "code"): void => {
+  activeView = view;
+  for (const button of content.querySelectorAll<HTMLElement>(".view-switch-button")) {
+    const selected = button.dataset.view === view;
+    button.setAttribute("aria-selected", selected ? "true" : "false");
+  }
+  for (const panel of content.querySelectorAll<HTMLElement>(".view-panel")) {
+    panel.hidden = panel.dataset.viewPanel !== view;
+  }
+};
 
 // A scroll the editor applied must not be reported back as the reader's.
 let applyingEditorScroll = false;
@@ -380,7 +411,10 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
         setCollapsed(section, true);
       }
     }
-    scheduleRender();
+    applyView(activeView);
+    if (activeView === "document") {
+      scheduleRender();
+    }
   } else if (message.type === "scroll" && "line" in message && typeof message.line === "number") {
     // The editor caused this scroll. Reporting it back would move the
     // editor again, and the two panes would chase each other.
@@ -394,9 +428,7 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
       if (target !== undefined) {
         expandTo(target);
       }
-      window.scrollTo({
-        top: target === undefined ? 0 : target.offsetTop,
-      });
+      window.scrollTo({ top: scrollTopFor(target) });
     } finally {
       // Keep the hold through the scroll event this turn just caused.
       // An older hold must not release a newer one.
@@ -477,6 +509,21 @@ const selectingText = (element: Element): boolean => {
 document.addEventListener("click", (event: MouseEvent) => {
   const target = eventTarget(event);
   if (target === null) {
+    return;
+  }
+  const viewButton = target.closest<HTMLElement>(".view-switch-button");
+  if (viewButton !== null && content.contains(viewButton)) {
+    const next = viewButton.dataset.view === "code" ? "code" : "document";
+    if (next !== activeView) {
+      const line = sourceLineAtScroll(visibleMarkers(), window.scrollY);
+      applyView(next);
+      if (next === "document") {
+        scheduleRender();
+      }
+      const lineElement = line === undefined ? undefined : elementAtLine(line);
+      window.scrollTo({ top: scrollTopFor(lineElement) });
+    }
+    event.preventDefault();
     return;
   }
   const heading = target.closest("h1, h2, h3, h4, h5, h6");
@@ -560,7 +607,11 @@ const sourceLineInBlock = (block: Element, clientY: number): number | null => {
 
 document.addEventListener("dblclick", (event: MouseEvent) => {
   const target = eventTarget(event);
-  if (target === null || target.closest("summary, .section-toggle, .section-control") !== null) {
+  if (
+    target === null ||
+    target.closest("summary, .section-toggle, .section-control, .view-switch") !==
+      null
+  ) {
     return;
   }
   const block = target.closest(".code-block");

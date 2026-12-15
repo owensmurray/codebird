@@ -7,7 +7,11 @@ import darkPlus from "shiki/themes/dark-plus.mjs";
 import lightPlus from "shiki/themes/light-plus.mjs";
 import { describeImports, describePreamble, findPreamble } from "./header";
 import { headingSymbolName } from "./headings";
-import { convertLiterateHaskell } from "./lhs";
+import {
+  compilerProgram,
+  convertLiterateHaskell,
+  type ProgramLine,
+} from "./lhs";
 
 /** How imports at the top of a code block are shown. The module header stays visible. */
 export type ImportsMode = "collapsed" | "expanded" | "hidden";
@@ -102,7 +106,7 @@ async function createRenderer(): Promise<Renderer> {
       cache.set(key, cached);
       return cached;
     }
-    const entry = renderTemplate(md, text, imports, interactive);
+    const entry = renderTemplate(md, highlighter, text, imports, interactive);
     cache.set(key, entry);
     if (cache.size > renderCacheLimit) {
       const oldest = cache.keys().next().value;
@@ -142,6 +146,7 @@ async function createRenderer(): Promise<Renderer> {
  */
 function renderTemplate(
   md: MarkdownIt,
+  highlighter: HighlighterCore,
   text: string,
   imports: ImportsMode,
   interactive: boolean,
@@ -161,10 +166,16 @@ function renderTemplate(
     },
   };
   const html = md.render(markdown, env);
+  const documentHtml = tableOfContents(env.headings) + html;
+  const codeHtml = compilerCodeHtml(
+    highlighter,
+    compilerProgram(text),
+    interactive,
+  );
   return {
     nonce,
     resources,
-    template: tableOfContents(env.headings) + html,
+    template: viewFrames(documentHtml, codeHtml),
   };
 }
 
@@ -187,29 +198,36 @@ function substituteResources(
   });
 }
 
+function highlightHaskell(
+  highlighter: HighlighterCore,
+  code: string,
+  lineAt: (index: number) => string | null,
+): string {
+  return highlighter.codeToHtml(code, {
+    lang: "haskell",
+    themes: { light: "light-plus", dark: "dark-plus" },
+    defaultColor: false,
+    transformers: [
+      {
+        line(node, line) {
+          const sourceLine = lineAt(line - 1);
+          if (sourceLine !== null) {
+            node.properties = {
+              ...node.properties,
+              dataSourceLine: sourceLine,
+            } as typeof node.properties;
+          }
+        },
+      },
+    ],
+  });
+}
+
 function createMarkdownIt(highlighter: HighlighterCore): MarkdownIt {
-  const highlightHaskell = (
+  const highlight = (
     code: string,
     lineAt: (index: number) => string | null,
-  ): string =>
-    highlighter.codeToHtml(code, {
-      lang: "haskell",
-      themes: { light: "light-plus", dark: "dark-plus" },
-      defaultColor: false,
-      transformers: [
-        {
-          line(node, line) {
-            const sourceLine = lineAt(line - 1);
-            if (sourceLine !== null) {
-              node.properties = {
-                ...node.properties,
-                dataSourceLine: sourceLine,
-              } as typeof node.properties;
-            }
-          },
-        },
-      ],
-    });
+  ): string => highlightHaskell(highlighter, code, lineAt);
 
   const md: MarkdownIt = new MarkdownIt({
     html: true,
@@ -217,7 +235,7 @@ function createMarkdownIt(highlighter: HighlighterCore): MarkdownIt {
     typographer: true,
     highlight: (code: string, language: string): string =>
       haskellLanguages.has(language.toLowerCase())
-        ? highlightHaskell(code.replace(/\n$/, ""), () => null)
+        ? highlight(code.replace(/\n$/, ""), () => null)
         : "",
   });
 
@@ -380,7 +398,7 @@ function createMarkdownIt(highlighter: HighlighterCore): MarkdownIt {
       return sourceLine === undefined ? null : String(sourceLine);
     };
     const highlighted = (text: string, offset: number): string =>
-      highlightHaskell(text, (row) => sourceLineOf(offset + row));
+      highlight(text, (row) => sourceLineOf(offset + row));
 
     if (!haskellLanguages.has(language.toLowerCase()) || token.map === null) {
       const html = haskellLanguages.has(language.toLowerCase())
@@ -566,6 +584,46 @@ function scopeLine(id: string | null, level: number, text: string): string {
     return `<span class="scope-line">${label}</span>`;
   }
   return `<a class="scope-line" href="#${escapeHtml(id)}">${label}</a>`;
+}
+
+/** Document and Code panels. Code starts hidden; the page script switches them. */
+function viewFrames(documentHtml: string, codeHtml: string): string {
+  return (
+    `<div class="view-switch" role="tablist" aria-label="View">` +
+    `<button type="button" class="view-switch-button" role="tab" ` +
+    `data-view="document" aria-selected="true" title="Rendered document">` +
+    `Document</button>` +
+    `<button type="button" class="view-switch-button" role="tab" ` +
+    `data-view="code" aria-selected="false" title="Program the compiler keeps">` +
+    `Code</button>` +
+    `</div>\n` +
+    `<div class="view-panel" data-view-panel="document" role="tabpanel">\n` +
+    `${documentHtml}` +
+    `</div>\n` +
+    `<div class="view-panel" data-view-panel="code" role="tabpanel" hidden>\n` +
+    `${codeHtml}` +
+    `</div>\n`
+  );
+}
+
+/** The compiler program as one highlighted listing, with no import folding. */
+function compilerCodeHtml(
+  highlighter: HighlighterCore,
+  lines: readonly ProgramLine[],
+  interactive: boolean,
+): string {
+  if (lines.length === 0) {
+    return `<p class="code-empty">This file has no program code.</p>\n`;
+  }
+  const code = lines.map((line) => line.text).join("\n");
+  const html = highlightHaskell(highlighter, code, (index) => {
+    if (!interactive) {
+      return null;
+    }
+    const sourceLine = lines[index]?.sourceLine;
+    return sourceLine === undefined ? null : String(sourceLine);
+  });
+  return `<div class="code-block compiler-code">${html}</div>\n`;
 }
 
 /** A nested list of links to headings, placed at the start of the rendered view. */

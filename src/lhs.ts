@@ -6,6 +6,10 @@
  * \begin{spec} ... \end{spec}) are rewritten as fenced `haskell` blocks.
  * Fenced blocks already present in the prose (the markdown-unlit style, and
  * mermaid diagrams) are left as they are.
+ *
+ * `compilerProgram` is the text a compiler keeps. GHC's literate mode
+ * keeps bird-style lines and `\begin{code}` blocks. A file with neither
+ * is read as markdown-unlit, so its Haskell fences are the program.
  */
 
 export interface ConvertedDocument {
@@ -22,8 +26,24 @@ interface CodeLine {
 const latexBegin = /^\\begin\{(code|spec)\}\s*$/;
 const latexEnd = /^\\end\{(code|spec)\}\s*$/;
 const fenceOpen = /^ {0,3}(`{3,}|~{3,})/;
+/**
+ * A preprocessor directive in column 1. Markdown headings are left
+ * out: `# Title` does not match, and a heading used with CPP is indented.
+ */
+const cppDirective =
+  /^#\s*(?:if|ifdef|ifndef|else|elif|endif|define|undef|include|error|warning|pragma|line)\b/;
 /** Same tags the renderer treats as Haskell. */
 const haskellFenceLanguages = new Set(["haskell", "hs", "lhs"]);
+
+/** One line of the program a compiler would compile. */
+export interface ProgramLine {
+  readonly text: string;
+  /**
+   * Zero-based line in the literate source. Absent for a blank line
+   * inserted between two program blocks.
+   */
+  readonly sourceLine: number | undefined;
+}
 
 export function convertLiterateHaskell(text: string): ConvertedDocument {
   const lines = text.split(/\r?\n/);
@@ -158,6 +178,119 @@ export function haskellCodeLines(text: string): ReadonlySet<number> {
   return code;
 }
 
+/**
+ * Haskell a compiler keeps, with the literate markup removed.
+ *
+ * Bird-style lines lose the `>` (and the one space after it, when
+ * present). Lines inside `\begin{code}` are copied as written, without
+ * the markers. Prose, `\begin{spec}` blocks, diagrams, and other fences
+ * are commentary. When the file has no bird-style line and no `code`
+ * block, `haskell`, `hs`, and `lhs` fences are the program instead.
+ * A `#` preprocessor directive stays; a markdown heading does not.
+ * Separate blocks are joined by one blank line.
+ */
+export function compilerProgram(text: string): readonly ProgramLine[] {
+  const lines = text.split(/\r?\n/);
+  const ghc: ProgramLine[][] = [];
+  const fenced: ProgramLine[][] = [];
+  let ghcBlock: ProgramLine[] | undefined;
+  let fenceBlock: ProgramLine[] | undefined;
+  let latex: "code" | "spec" | undefined;
+  let fence: { marker: string; length: number; haskell: boolean } | undefined;
+  let sawGhc = false;
+
+  const finishGhc = (): void => {
+    const done = trimProgram(ghcBlock);
+    if (done !== undefined) {
+      ghc.push(done);
+    }
+    ghcBlock = undefined;
+  };
+
+  const finishFence = (): void => {
+    const done = trimProgram(fenceBlock);
+    if (done !== undefined) {
+      fenced.push(done);
+    }
+    fenceBlock = undefined;
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+
+    if (latex !== undefined) {
+      if (latexKind(line, latexEnd) !== undefined) {
+        latex = undefined;
+      } else if (latex === "code") {
+        ghcBlock = pushProgram(ghcBlock, line, index);
+      }
+      continue;
+    }
+
+    if (fence !== undefined) {
+      if (closesFence(line, fence.marker, fence.length)) {
+        if (fence.haskell) {
+          finishFence();
+        }
+        fence = undefined;
+      } else if (fence.haskell) {
+        fenceBlock = pushProgram(fenceBlock, line, index);
+      }
+      continue;
+    }
+
+    if (line.startsWith(">")) {
+      sawGhc = true;
+      ghcBlock = pushProgram(ghcBlock, stripBirdTrack(line), index);
+      continue;
+    }
+
+    if (line.trim() === "") {
+      ghcBlock = pushProgram(ghcBlock, "", index);
+      continue;
+    }
+
+    if (cppDirective.test(line)) {
+      ghcBlock = pushProgram(ghcBlock, line, index);
+      continue;
+    }
+
+    const begin = latexKind(line, latexBegin);
+    if (begin === "code") {
+      sawGhc = true;
+      latex = begin;
+      continue;
+    }
+    if (begin === "spec") {
+      finishGhc();
+      latex = begin;
+      continue;
+    }
+
+    const opened = fenceOpen.exec(line);
+    if (opened !== null) {
+      finishGhc();
+      const run = opened[1]!;
+      const info = line.slice(opened[0].length).trim().split(/\s+/)[0] ?? "";
+      fence = {
+        marker: run[0]!,
+        length: run.length,
+        haskell: haskellFenceLanguages.has(info.toLowerCase()),
+      };
+      continue;
+    }
+
+    finishGhc();
+  }
+
+  finishGhc();
+  if (fence?.haskell === true) {
+    finishFence();
+  }
+
+  return joinProgram(sawGhc ? ghc : fenced);
+}
+
 /** Remove the '>' and, if present, the single space that follows it. */
 function stripBirdTrack(line: string): string {
   return line.startsWith("> ") ? line.slice(2) : line.slice(1);
@@ -181,4 +314,59 @@ function closesFence(line: string, marker: string, length: number): boolean {
     [...trimmed].every((character) => character === marker) &&
     line.search(/\S/) <= 3
   );
+}
+
+function latexKind(
+  line: string,
+  pattern: RegExp,
+): "code" | "spec" | undefined {
+  const kind = pattern.exec(line)?.[1];
+  if (kind === "code" || kind === "spec") {
+    return kind;
+  }
+  return undefined;
+}
+
+/** Skip blank lines until the block has code, then keep later blank lines. */
+function pushProgram(
+  block: ProgramLine[] | undefined,
+  text: string,
+  sourceLine: number,
+): ProgramLine[] | undefined {
+  const blank = text.trim() === "";
+  const started = block !== undefined && block.some((line) => line.text.trim() !== "");
+  if (blank && !started) {
+    return block;
+  }
+  const next = block ?? [];
+  next.push({ text, sourceLine });
+  return next;
+}
+
+/** Drop blank lines at the ends. An all-blank block is discarded. */
+function trimProgram(block: ProgramLine[] | undefined): ProgramLine[] | undefined {
+  if (block === undefined) {
+    return undefined;
+  }
+  let end = block.length;
+  while (end > 0 && block[end - 1]!.text.trim() === "") {
+    end -= 1;
+  }
+  if (end === 0) {
+    return undefined;
+  }
+  return block.slice(0, end);
+}
+
+function joinProgram(
+  blocks: readonly (readonly ProgramLine[])[],
+): readonly ProgramLine[] {
+  const joined: ProgramLine[] = [];
+  for (const block of blocks) {
+    if (joined.length > 0) {
+      joined.push({ text: "", sourceLine: undefined });
+    }
+    joined.push(...block);
+  }
+  return joined;
 }

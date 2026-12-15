@@ -27,6 +27,12 @@ Codebird displays every style in this skill. The build does not.
 - `markdown-unlit` compiles fenced `haskell` blocks. It does not
   take bird tracks or LaTeX blocks as the program.
 
+The rendered view can switch to Code. That listing is the program
+with the commentary removed: bird tracks stripped, and `\begin{code}`
+markers left out. Spec blocks stay in the document view. When the
+file has bird style or a `code` block, fenced blocks stay there too.
+A file with neither shows its Haskell fences as the program.
+
 Look at the existing `.lhs` files and the package build tools before
 choosing. A new file uses the same style as the other modules.
 
