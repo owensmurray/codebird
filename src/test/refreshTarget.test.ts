@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   isPreviewTabArgument,
+  isPreviewViewType,
   previewViewType,
   viewsToRefresh,
   type RefreshArgument,
@@ -40,6 +41,22 @@ test("a preview tab resource names the preview view type", () => {
   assert.equal(isPreviewTabArgument(previewArgument), true);
   assert.equal(isPreviewTabArgument(renderedArgument), false);
   assert.equal(isPreviewTabArgument(otherWebview), false);
+  assert.equal(
+    isPreviewTabArgument({
+      scheme: "webview-panel",
+      path: "/webview-panel/webview-mainThreadWebview-codebird.preview-abc",
+      documentKey:
+        "webview-panel:/webview-panel/webview-mainThreadWebview-codebird.preview-abc",
+    }),
+    true,
+  );
+});
+
+test("a preview tab reports either view type spelling", () => {
+  assert.equal(isPreviewViewType("codebird.preview"), true);
+  assert.equal(isPreviewViewType("mainThreadWebview-codebird.preview"), true);
+  assert.equal(isPreviewViewType("mainThreadWebview-markdown.preview"), false);
+  assert.equal(isPreviewViewType("codebird.renderedView"), false);
 });
 
 test("refreshing a preview tab redraws every open preview", () => {

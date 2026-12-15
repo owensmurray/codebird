@@ -6,6 +6,7 @@ import haskell from "shiki/langs/haskell.mjs";
 import darkPlus from "shiki/themes/dark-plus.mjs";
 import lightPlus from "shiki/themes/light-plus.mjs";
 import { describeImports, describePreamble, findPreamble } from "./header";
+import { headingSymbolName } from "./headings";
 import { convertLiterateHaskell } from "./lhs";
 
 /** How imports at the top of a code block are shown. The module header stays visible. */
@@ -286,7 +287,10 @@ function createMarkdownIt(highlighter: HighlighterCore): MarkdownIt {
 
   // Group each top-level heading with the blocks that belong to it, through
   // the next heading of the same or higher level. Nested headings become
-  // nested sections. The section starts expanded.
+  // nested sections. The section starts expanded. A scope line at the
+  // start of the body sticks for as long as that section contains the
+  // viewport, which is the rendered form of the code view's sticky
+  // heading path. The line is in the HTML, so an export keeps it.
   md.core.ruler.push("codebird_sections", (state) => {
     const tokens = state.tokens;
     const wrapped: typeof tokens = [];
@@ -330,8 +334,12 @@ function createMarkdownIt(highlighter: HighlighterCore): MarkdownIt {
       const id = token.attrGet("id");
       const attribute =
         id === null || id === "" ? "" : ` data-section="${escapeHtml(id)}"`;
-      pushHtml(`<div class="md-section"${attribute}>\n`);
+      const depth = openLevels.length;
+      pushHtml(
+        `<div class="md-section"${attribute} style="--depth: ${depth}">\n`,
+      );
 
+      const plain = headingPlainText(inline).trim();
       const button = new state.Token("html_inline", "", 0);
       button.content = sectionToggleButton;
       const children = inline.children ?? [];
@@ -339,7 +347,10 @@ function createMarkdownIt(highlighter: HighlighterCore): MarkdownIt {
       inline.children = children;
 
       wrapped.push(token, inline, close);
-      pushHtml(`<div class="md-section-body">\n`);
+      pushHtml(
+        `<div class="md-section-body">\n` +
+          `<div class="scope-stick">${scopeLine(id, headingLevel, plain)}</div>\n`,
+      );
       openLevels.push(headingLevel);
       index += 2;
     }
@@ -543,6 +554,18 @@ function foldedBlock(
 
 function isLocalPath(source: string): boolean {
   return !/^[a-z][a-z0-9+.-]*:/i.test(source) && !source.startsWith("#");
+}
+
+/**
+ * The label pinned while this section contains the viewport.
+ * The words match the code view's heading breadcrumb, marks included.
+ */
+function scopeLine(id: string | null, level: number, text: string): string {
+  const label = escapeHtml(headingSymbolName(level, text).trim());
+  if (id === null || id === "") {
+    return `<span class="scope-line">${label}</span>`;
+  }
+  return `<a class="scope-line" href="#${escapeHtml(id)}">${label}</a>`;
 }
 
 /** A nested list of links to headings, placed at the start of the rendered view. */

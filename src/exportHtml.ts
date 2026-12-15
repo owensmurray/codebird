@@ -229,6 +229,7 @@ const exportStyles = `
   }
 }
 body {
+  --scope-h: 1.75rem;
   font-family: "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
   font-size: 16px;
   line-height: 1.6;
@@ -248,6 +249,59 @@ h1, h2, h3, h4, h5, h6 {
 }
 .md-section > :is(h1, h2, h3, h4, h5, h6) {
   cursor: pointer;
+  scroll-margin-top: calc(var(--depth) * var(--scope-h) + 0.6em);
+}
+/* The scope line is pinned while its section contains the viewport.
+   The negative margin keeps it from opening a gap. It stays hidden
+   until it sticks, then covers the text scrolling under it. The same
+   rules are in the rendered view. */
+.scope-stick {
+  position: sticky;
+  top: calc(var(--depth) * var(--scope-h));
+  z-index: calc(30 - var(--depth));
+  height: var(--scope-h);
+  margin-bottom: calc(var(--scope-h) * -1);
+  container-type: scroll-state;
+}
+a.scope-line,
+span.scope-line {
+  display: block;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 8px;
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: var(--scope-h);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-decoration: none;
+  visibility: hidden;
+}
+a.scope-line:hover,
+a.scope-line:focus-visible {
+  color: var(--fg);
+  text-decoration: underline;
+}
+a.scope-line:focus-visible {
+  outline: 1px solid var(--link);
+  outline-offset: -2px;
+}
+@container scroll-state(stuck: top) {
+  a.scope-line,
+  span.scope-line { visibility: visible; }
+}
+@supports not (container-type: scroll-state) {
+  .scope-stick { display: none; }
+  .md-section > :is(h1, h2, h3, h4, h5, h6) {
+    position: sticky;
+    top: calc(var(--depth) * 2.75rem);
+    z-index: calc(30 - var(--depth));
+    background: var(--bg);
+  }
 }
 .section-toggle {
   position: absolute;

@@ -1,5 +1,19 @@
 export const previewViewType = "codebird.preview";
 
+/**
+ * `TabInputWebview.viewType` is the extension view type with this
+ * prefix. `activeWebviewPanelId` and `WebviewPanel.viewType` omit it.
+ */
+const previewTabViewTypePrefix = "mainThreadWebview-";
+
+/** True for this extension's rendered preview tab, in either spelling. */
+export function isPreviewViewType(viewType: string): boolean {
+  return (
+    viewType === previewViewType ||
+    viewType === `${previewTabViewTypePrefix}${previewViewType}`
+  );
+}
+
 export type ViewKind = "preview" | "rendered";
 
 export interface RefreshView {
@@ -21,12 +35,17 @@ export interface RefreshArgument {
 /**
  * VS Code names a webview tab `webview-<viewType>-<id>`. The id is not
  * available on `WebviewPanel`, so the path can only tell us the view type.
- * `package.json` matches the same fragment in `editor/title/context`.
+ * That view type is sometimes prefixed with `mainThreadWebview-`.
+ * `package.json` matches the unprefixed fragment in `editor/title/context`.
  */
 export function isPreviewTabArgument(argument: RefreshArgument): boolean {
+  if (argument.scheme !== "webview-panel") {
+    return false;
+  }
+  const path = argument.path;
   return (
-    argument.scheme === "webview-panel" &&
-    argument.path.includes(`/webview-${previewViewType}-`)
+    path.includes(`/webview-${previewViewType}-`) ||
+    path.includes(`/webview-${previewTabViewTypePrefix}${previewViewType}-`)
   );
 }
 
