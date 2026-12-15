@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type * as vscode from "vscode";
 import { mimeTypeFor, standaloneHtml, toDataUrl } from "../exportHtml";
 import { getRenderer } from "../render";
+import { webviewHtml } from "../webviewHtml";
 
 const document = [
   "# Hi",
@@ -35,7 +37,14 @@ test("an exported fragment keeps sections and omits source line markers", async 
   assert.match(html, /<nav class="toc" aria-label="Table of contents">/);
   assert.match(html, /<a href="#hi">Hi<\/a>/);
   assert.match(html, /<h1 id="hi"><button type="button" class="section-toggle"/);
-  assert.match(html, /<div class="md-section" data-section="hi">/);
+  assert.match(
+    html,
+    /<div class="md-section" data-section="hi" style="--depth: 0">/,
+  );
+  assert.match(
+    html,
+    /<div class="scope-stick"><a class="scope-line" href="#hi"># Hi<\/a><\/div>/,
+  );
   assert.match(html, /class="section-control" data-action="collapse"/);
   assert.doesNotMatch(html, /data-line/);
   assert.doesNotMatch(html, /data-source-line/);
@@ -117,6 +126,10 @@ test("a standalone page embeds both diagram themes and escapes the title", async
   assert.match(html, /<title>A &lt;guide&gt; &amp; &quot;more&quot;<\/title>/);
   assert.match(html, /@media \(prefers-color-scheme: dark\)/);
   assert.match(html, /\.md-section\.collapsed > \.md-section-body/);
+  assert.match(html, /\.scope-stick \{/);
+  assert.match(html, /container-type: scroll-state/);
+  assert.match(html, /@container scroll-state\(stuck: top\)/);
+  assert.match(html, /top: calc\(var\(--depth\) \* var\(--scope-h\)\)/);
   assert.match(html, /<script>[\s\S]*\.section-toggle[\s\S]*<\/script>/);
   assert.match(html, /var\(--shiki-light\)/);
   assert.match(html, /var\(--shiki-dark\)/);
@@ -129,6 +142,18 @@ test("a standalone page embeds both diagram themes and escapes the title", async
   const beforeScript = html.split("<script>", 1)[0] ?? html;
   assert.doesNotMatch(beforeScript, /<script|class="mermaid-source"|<\?xml/);
   assert.match(html, /<details class="collapsed-code">/);
+});
+
+test("the rendered view stylesheet pins scope lines the same way", () => {
+  const uri = { toString: () => "https://example.test/app.js" };
+  const html = webviewHtml({ cspSource: "https://example.test" } as vscode.Webview, {
+    mermaid: uri as unknown as vscode.Uri,
+    client: uri as unknown as vscode.Uri,
+  });
+  assert.match(html, /\.scope-stick \{/);
+  assert.match(html, /container-type: scroll-state/);
+  assert.match(html, /@container scroll-state\(stuck: top\)/);
+  assert.match(html, /top: calc\(var\(--depth\) \* var\(--scope-h\)\)/);
 });
 
 test("a failed diagram keeps its source and error", async () => {

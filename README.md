@@ -30,6 +30,10 @@ open.
 - Double-clicking a block in either rendered view opens the source at
   that line. An existing source tab is focused, and the rendered tab
   stays open.
+- Scrolling the rendered view pins the headings of the section you are
+  in, in the same way the code view does. A parent heading stays put
+  until its section ends, and the next sibling replaces the previous
+  one.
 
 ## Module headers and imports
 
@@ -79,10 +83,12 @@ machine in a local window and in a remote SSH window.
 
 The file follows the `codebird.imports` setting. Folded imports stay
 folded, and a reader can open them. Each heading folds the section
-under it, and the page starts with every section open. Other code
-blocks start open, and a reader can fold each one. Diagrams are
-drawn into the file, and images are embedded in it. The page follows
-the system's light or dark colors.
+under it, and the page starts with every section open. While you
+scroll, the heading of each section you are inside stays pinned at
+the top, with its parent headings above it. Other code blocks start
+open, and a reader can fold each one. Diagrams are drawn into the
+file, and images are embedded in it. The page follows the system's
+light or dark colors.
 
 ## Agent skill
 

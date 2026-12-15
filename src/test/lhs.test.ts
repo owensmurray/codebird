@@ -159,7 +159,14 @@ test("rendering highlights Haskell and tags blocks with source lines", async () 
     html,
     /<h1 data-line="0" id="hi"><button type="button" class="section-toggle" aria-expanded="true" aria-label="Collapse section" title="Collapse section"><\/button>Hi<\/h1>/,
   );
-  assert.match(html, /<div class="md-section" data-section="hi">/);
+  assert.match(
+    html,
+    /<div class="md-section" data-section="hi" style="--depth: 0">/,
+  );
+  assert.match(
+    html,
+    /<div class="scope-stick"><a class="scope-line" href="#hi"># Hi<\/a><\/div>/,
+  );
   assert.match(
     html,
     /<details class="collapsed-code" open data-line="2"><summary>1 line of code<\/summary><div class="code-block"><pre class="shiki/,
@@ -207,8 +214,10 @@ test("the table of contents lists headings six levels deep and links to them", a
 
 /** The outer HTML of the section whose heading id is `id`. */
 function sectionOuter(html: string, id: string): string {
-  const open = `<div class="md-section" data-section="${id}">`;
-  const start = html.indexOf(open);
+  const marker = `data-section="${id}"`;
+  const markerAt = html.indexOf(marker);
+  assert.notEqual(markerAt, -1, `missing section ${id}`);
+  const start = html.lastIndexOf("<div", markerAt);
   assert.notEqual(start, -1, `missing section ${id}`);
   const tag = /<div\b|<\/div>/g;
   tag.lastIndex = start;
@@ -265,6 +274,40 @@ test("top-level headings wrap their sections and start expanded", async () => {
   const four = sectionOuter(html, "four");
   assert.match(four, /<p[^>]*>end<\/p>/);
   assert.match(four, /aria-expanded="true"/);
+});
+
+test("scope lines name each heading and follow its nesting", async () => {
+  const renderer = await getRenderer();
+  const html = renderer.render(
+    [
+      "# One",
+      "intro",
+      "## The `main` function & more",
+      "nested",
+      "## Three",
+      "after",
+      "# Four",
+      "end",
+    ].join("\n\n"),
+    { resolveResource: (path) => path, imports: "collapsed" },
+  );
+
+  const one = sectionOuter(html, "one");
+  assert.match(one, /style="--depth: 0"/);
+  assert.match(one, /<a class="scope-line" href="#one"># One<\/a>/);
+  const two = sectionOuter(one, "the-main-function-more");
+  assert.match(two, /style="--depth: 1"/);
+  assert.match(
+    two,
+    /<a class="scope-line" href="#the-main-function-more">## The main function &amp; more<\/a>/,
+  );
+  assert.doesNotMatch(two, /data-section="three"/);
+  const three = sectionOuter(one, "three");
+  assert.match(three, /style="--depth: 1"/);
+  assert.match(three, /href="#three">## Three<\/a>/);
+  const four = sectionOuter(html, "four");
+  assert.match(four, /style="--depth: 0"/);
+  assert.doesNotMatch(four, /href="#three"|href="#one"/);
 });
 
 test("a document with no headings has no table of contents", async () => {
